@@ -1,0 +1,62 @@
+# ===== 个人数据：绝对不能提交 =====
+# 配置里有屏蔽词、群名、AI API Key
+config.json
+config.json.bak*
+*.config.bak
+
+# 微信账号与真实群 ID
+wechat_paths.json
+
+# 单子存档：包含家长手机号、微信号、住址等个人信息
+orders_store.json
+orders_store*.json
+orders_store.backup-*.json
+push_state.json
+
+# 日志
+debug.log
+*.log
+selftest-watch.log
+
+# ===== 微信数据库解密的中间产物 =====
+wechat-export/all_keys.json
+wechat-export/all_keys*.json
+wechat-export/.decrypt_state.json
+wechat-export/_test_data/
+wechat-export/_merge_check/
+wechat-export/_normal_test/
+data/
+decrypted/
+*.db
+*.db-wal
+*.db-shm
+
+# ===== 构建产物 =====
+build/
+dist/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# ===== 本机诊断脚本（依赖本机真实单子，不通用）=====
+test_gray_reason.py
+test_fixed_options.py
+test_group_cleanup.py
+test_e2e.py
+_estimate_push.py
+uia_dump.txt
+
+# ===== 已废弃模块（当前版本不再引用，保留在本机仅作参考）=====
+ai_vision.py
+ocr_engine.py
+wechat_listener.py
+legacy-preview/
+
+# ===== 编辑器与系统 =====
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
