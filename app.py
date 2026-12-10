@@ -70,6 +70,7 @@ from notifier import (
 )
 from parser import TutorOrder, extract_order_id_from_text, parse_hourly_rate, split_and_parse_orders
 from storage import OrderStore, is_similar_norm, is_similar_order, make_dedup_key, precompute_order_norm
+from xlsx_exporter import write_styled_xlsx
 
 
 APP_VERSION = "1.7.16"  # 打包后写进标题栏和日志，方便确认对方用的是哪一版
@@ -5500,43 +5501,62 @@ class TutorFilterApp:
         self.detail_text.configure(state=tk.DISABLED)
 
     def _export_current_view(self) -> None:
-        """把表格里当前显示的单子导出成 CSV（Excel 双击就能打开）。
+        """把表格里当前显示的单子导出为排版美观的 Excel (.xlsx) 或 CSV 文件。
 
-        导的是「你现在看到的」：已经按筛选条件和排序处理过，灰色垫底的也在里面，
-        顺序和界面一致。想只导符合条件的，先取消勾选/关掉筛选栏再导。
+        默认导出 .xlsx：自动设置每列舒适宽度、合理行高、深色表头、斑马纹、冻结首行与筛选箭头，
+        时间与编号以文本写入（绝不再出现 ###### 或原文把行撑成半屏高）。
         """
         iids = self.tree.get_children()
         if not iids:
             messagebox.showinfo("没有可导出的单子", "当前列表是空的，先导入一些单子再导出。", parent=self.root)
             return
 
-        default_name = f"家教单_{datetime.now():%Y%m%d_%H%M}.csv"
+        default_name = f"家教单_{datetime.now():%Y%m%d_%H%M}.xlsx"
         path = filedialog.asksaveasfilename(
             parent=self.root,
             title=f"导出当前 {len(iids)} 条单子",
-            defaultextension=".csv",
+            defaultextension=".xlsx",
             initialfile=default_name,
-            filetypes=[("CSV 文件（Excel 可打开）", "*.csv"), ("所有文件", "*.*")],
+            filetypes=[
+                ("Excel 表格（推荐，排版美观）", "*.xlsx"),
+                ("CSV 文件（纯文本）", "*.csv"),
+                ("所有文件", "*.*"),
+            ],
         )
         if not path:
             return
 
+        headers = ["序号", "来源群", "编号", "行政区", "详细地址", "科目/年级", "估算时薪", "要求", "时间", "原文"]
+        col_widths = [7, 18, 16, 12, 28, 24, 15, 26, 16, 56]
+        center_cols = (0, 1, 2, 3, 6, 8)
+        rows: List[List[str]] = []
+        is_csv = str(path).lower().endswith(".csv")
+
+        for iid in iids:
+            vals = list(self.tree.item(iid, "values"))
+            vals = (vals + [""] * 9)[:9]
+            order = self.matched_orders.get(iid)
+            raw = (order.raw_text if order is not None else "").replace("\r\n", "\n").strip()
+            if is_csv:
+                # CSV 无法存列宽与行高，把多行原文压成单行避免 Excel 打开被撑成半屏高
+                raw = " | ".join(ln.strip() for ln in raw.splitlines() if ln.strip())
+            rows.append([str(v) for v in vals] + [raw])
+
         try:
-            # utf-8-sig 带 BOM，否则 Excel 打开中文会乱码
-            with open(path, "w", encoding="utf-8-sig", newline="") as f:
-                writer = csv.writer(f)
-                writer.writerow(
-                    ["序号", "来源群", "编号", "行政区", "详细地址", "科目/年级", "估算时薪", "要求", "时间", "命中理由", "原文"]
+            if is_csv:
+                with open(path, "w", encoding="utf-8-sig", newline="") as f:
+                    writer = csv.writer(f)
+                    writer.writerow(headers)
+                    writer.writerows(rows)
+            else:
+                write_styled_xlsx(
+                    path=path,
+                    headers=headers,
+                    rows=rows,
+                    col_widths=col_widths,
+                    center_cols=center_cols,
+                    sheet_name="家教单",
                 )
-                for iid in iids:
-                    vals = list(self.tree.item(iid, "values"))
-                    # 表格有 9 列（序号…时间），对齐到 9 列再拼后面两列，
-                    # 免得某行 values 数量异常时整份 CSV 错位
-                    vals = (vals + [""] * 9)[:9]
-                    order = self.matched_orders.get(iid)
-                    notes = "；".join(self.matched_notes.get(iid, []))
-                    raw = (order.raw_text if order is not None else "").replace("\r\n", "\n")
-                    writer.writerow(vals + [notes, raw])
         except Exception as exc:  # noqa: BLE001
             self._append_log(f"❌ 导出失败：{exc}")
             messagebox.showerror("导出失败", f"写文件时出错：\n{exc}", parent=self.root)
@@ -5545,7 +5565,7 @@ class TutorFilterApp:
         self._append_log(f"📤 已导出 {len(iids)} 条单子到：{path}")
         messagebox.showinfo(
             "导出完成",
-            f"已导出 {len(iids)} 条单子到：\n{path}\n\n用 Excel 或 WPS 双击打开即可。",
+            f"已导出 {len(iids)} 条单子到：\n{path}\n\n用 Excel 或 WPS 双击打开即可（已自动调好列宽与行高）。",
             parent=self.root,
         )
 

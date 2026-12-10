@@ -25,6 +25,7 @@ a = Analysis(
         'storage',
         'notifier',
         'wechat_sync',
+        'xlsx_exporter',
         'zstandard',
         # wcdb_key_tool_windows.py / export_jiajiao.py 是运行时动态加载的，
         # PyInstaller 静态分析看不到它们的 import，这里补齐。

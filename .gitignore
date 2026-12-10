@@ -19,6 +19,9 @@ debug.log
 selftest-watch.log
 
 # ===== 微信数据库解密的中间产物 =====
+# 导出的群聊原文（含家长手机号、住址，绝对不能外传）
+wechat-export/out_jiajiao/
+wechat-export/out_*/
 wechat-export/all_keys.json
 wechat-export/all_keys*.json
 wechat-export/.decrypt_state.json
