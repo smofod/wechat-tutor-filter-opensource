@@ -52,6 +52,7 @@ uia_dump.txt
 ai_vision.py
 ocr_engine.py
 wechat_listener.py
+legacy/
 legacy-preview/
 
 # ===== 编辑器与系统 =====

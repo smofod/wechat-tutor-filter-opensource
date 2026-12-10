@@ -31,15 +31,17 @@ import os
 import platform
 import queue
 import re as _re_mod
+import csv
 import subprocess
 import sys
 import threading
 import time
+import traceback
 import tkinter as tk
 import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path
-from tkinter import messagebox, scrolledtext, ttk
+from tkinter import filedialog, messagebox, scrolledtext, ttk
 from typing import Dict, List, Tuple
 
 from cities_data import (
@@ -70,7 +72,7 @@ from parser import TutorOrder, extract_order_id_from_text, parse_hourly_rate, sp
 from storage import OrderStore, is_similar_norm, is_similar_order, make_dedup_key, precompute_order_norm
 
 
-APP_VERSION = "1.7.15"  # 打包后写进标题栏和日志，方便确认对方用的是哪一版
+APP_VERSION = "1.7.16"  # 打包后写进标题栏和日志，方便确认对方用的是哪一版
 
 # ── 筛选下拉的「固定项」──────────────────────────────────────────────
 # 这几个下拉永远列出这些选项，跟当前有没有单子、有没有存档完全无关。
@@ -1757,6 +1759,9 @@ class TutorFilterApp:
         ttk.Button(top_bar, text="🧹 清理过期单", command=self._open_prune_old_dialog).pack(
             side=tk.LEFT, padx=(0, 6)
         )
+        ttk.Button(top_bar, text="📤 导出", command=self._export_current_view).pack(
+            side=tk.LEFT, padx=(0, 6)
+        )
         ttk.Button(top_bar, text="🗑️ 清空列表", style="Danger.TButton", command=self._clear_matched_list).pack(
             side=tk.LEFT, padx=(0, 8)
         )
@@ -3052,13 +3057,16 @@ class TutorFilterApp:
                 total_parsed += 1
                 matched, notes = evaluate_order(order, self.config)
                 if matched:
-                    self.store.add_matched(order, notes)
+                    # 批量导入：这里不逐条落盘，循环结束后统一保存一次
+                    self.store.add_matched(order, notes, save=False)
                     newly_matched.append((order, notes))
                     self._insert_matched_order(order, notes)
                 else:
                     filtered_out += 1
 
-        if seen_changed and not newly_matched:
+        # 一轮只写一次盘：命中单已经在内存里，seen_keys 也要一并落盘，
+        # 否则下次导入会把这一轮已经跳过的重复单重新算一遍。
+        if seen_changed:
             self.store.save()
 
         if total_parsed > 0 or skipped_dup > 0:
@@ -5491,6 +5499,56 @@ class TutorFilterApp:
         self._apply_text_highlights(self.detail_text)
         self.detail_text.configure(state=tk.DISABLED)
 
+    def _export_current_view(self) -> None:
+        """把表格里当前显示的单子导出成 CSV（Excel 双击就能打开）。
+
+        导的是「你现在看到的」：已经按筛选条件和排序处理过，灰色垫底的也在里面，
+        顺序和界面一致。想只导符合条件的，先取消勾选/关掉筛选栏再导。
+        """
+        iids = self.tree.get_children()
+        if not iids:
+            messagebox.showinfo("没有可导出的单子", "当前列表是空的，先导入一些单子再导出。", parent=self.root)
+            return
+
+        default_name = f"家教单_{datetime.now():%Y%m%d_%H%M}.csv"
+        path = filedialog.asksaveasfilename(
+            parent=self.root,
+            title=f"导出当前 {len(iids)} 条单子",
+            defaultextension=".csv",
+            initialfile=default_name,
+            filetypes=[("CSV 文件（Excel 可打开）", "*.csv"), ("所有文件", "*.*")],
+        )
+        if not path:
+            return
+
+        try:
+            # utf-8-sig 带 BOM，否则 Excel 打开中文会乱码
+            with open(path, "w", encoding="utf-8-sig", newline="") as f:
+                writer = csv.writer(f)
+                writer.writerow(
+                    ["序号", "来源群", "编号", "行政区", "详细地址", "科目/年级", "估算时薪", "要求", "时间", "命中理由", "原文"]
+                )
+                for iid in iids:
+                    vals = list(self.tree.item(iid, "values"))
+                    # 表格有 9 列（序号…时间），对齐到 9 列再拼后面两列，
+                    # 免得某行 values 数量异常时整份 CSV 错位
+                    vals = (vals + [""] * 9)[:9]
+                    order = self.matched_orders.get(iid)
+                    notes = "；".join(self.matched_notes.get(iid, []))
+                    raw = (order.raw_text if order is not None else "").replace("\r\n", "\n")
+                    writer.writerow(vals + [notes, raw])
+        except Exception as exc:  # noqa: BLE001
+            self._append_log(f"❌ 导出失败：{exc}")
+            messagebox.showerror("导出失败", f"写文件时出错：\n{exc}", parent=self.root)
+            return
+
+        self._append_log(f"📤 已导出 {len(iids)} 条单子到：{path}")
+        messagebox.showinfo(
+            "导出完成",
+            f"已导出 {len(iids)} 条单子到：\n{path}\n\n用 Excel 或 WPS 双击打开即可。",
+            parent=self.root,
+        )
+
     def _copy_selected_order(self) -> None:
         sel = self.tree.selection()
         if not sel:
@@ -7767,15 +7825,19 @@ class TutorFilterApp:
         passed: List[Tuple[TutorOrder, List[str]]] = []
         failed: List[Tuple[TutorOrder, List[str]]] = []
 
+        added = False
         for o in orders:
             ok, notes = evaluate_order(o, self.config)
             if ok:
                 passed.append((o, notes))
                 if not self.store.has_seen(o):
-                    self.store.add_matched(o, notes)
+                    self.store.add_matched(o, notes, save=False)
                     self._insert_matched_order(o, notes)
+                    added = True
             else:
                 failed.append((o, notes))
+        if added:
+            self.store.save()
 
         self.manual_output.insert(
             tk.END,
@@ -7859,8 +7921,91 @@ def _app_dir_writable() -> bool:
         return False
 
 
+_SINGLE_INSTANCE_HANDLE = None
+
+
+def _acquire_single_instance() -> bool:
+    """用 Windows 命名互斥量保证同时只有一个实例在跑。
+
+    两个实例会同时读写 config.json 和 orders_store.json，后保存的会把
+    先保存的覆盖掉（丢单、丢设置）。互斥量随进程退出自动释放，不会残留。
+
+    返回 True = 可以继续启动；False = 已经有一个在跑。
+    任何异常都放行——不能因为加锁失败让人打不开程序。
+    """
+    global _SINGLE_INSTANCE_HANDLE
+    if os.name != "nt":
+        return True
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateMutexW.restype = wintypes.HANDLE
+        kernel32.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+        handle = kernel32.CreateMutexW(None, False, "WechatTutorFilter_SingleInstance_v1")
+        if not handle:
+            return True
+        if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+            return False
+        _SINGLE_INSTANCE_HANDLE = handle  # 持有引用直到进程结束
+        return True
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def _install_crash_logger(root: tk.Tk) -> None:
+    """把未捕获的异常写进 debug.log，并弹窗告诉用户。
+
+    没有这层的话：用 pythonw / 打包后的 exe 启动时没有控制台，stderr 是空的，
+    任何漏网的异常都会让程序「无声无息地卡住或闪退」，日志里也查不到原因。
+    tkinter 的回调异常走 report_callback_exception，不经过 sys.excepthook，
+    所以两个都要接管。
+    """
+    log_path = APP_DIR / "debug.log"
+
+    def _record(exc_type, exc, tb) -> None:
+        try:
+            with open(log_path, "a", encoding="utf-8") as f:
+                f.write(f"\n[{datetime.now():%Y-%m-%d %H:%M:%S}] 未捕获异常\n")
+                traceback.print_exception(exc_type, exc, tb, file=f)
+        except Exception:  # noqa: BLE001
+            pass  # 连日志都写不进去就只能算了，别再抛新的异常
+
+    def _notify(exc_type, exc, tb) -> None:
+        _record(exc_type, exc, tb)
+        try:
+            messagebox.showerror(
+                "程序出了点问题",
+                f"{exc_type.__name__}: {exc}\n\n"
+                "这次操作没有完成，但程序还开着，可以继续用。\n"
+                f"详细堆栈已写入：\n{log_path}\n\n"
+                "如果反复出现，把这个文件发给开发者。",
+                parent=root,
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
+    sys.excepthook = _notify
+    root.report_callback_exception = _notify
+
+
 def main() -> None:
     root = tk.Tk()
+    if not _acquire_single_instance() and "--allow-multi" not in sys.argv:
+        root.withdraw()
+        messagebox.showwarning(
+            "程序已经在运行",
+            "「微信家教筛选器」已经开着一个了。\n\n"
+            "同时开两个会互相覆盖存档（单子会丢），所以这里挡住了。\n\n"
+            "请到任务栏找一下已经打开的窗口；\n"
+            "如果确实想同时开两个（比如两个微信号），\n"
+            "可以用命令行加参数启动：\n"
+            "    python app.py --allow-multi",
+            parent=root,
+        )
+        root.destroy()
+        return
     if not _app_dir_writable():
         # 放在 C:\Program Files 等受保护目录时，配置写不进去会直接闪退，这里给个明确提示
         root.withdraw()
@@ -7874,6 +8019,7 @@ def main() -> None:
         )
         root.destroy()
         return
+    _install_crash_logger(root)
     TutorFilterApp(root)
     root.mainloop()
 

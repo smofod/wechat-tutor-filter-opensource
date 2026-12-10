@@ -415,10 +415,17 @@ class OrderStore:
         self.seen_keys.add(f"fp:{order.fingerprint}")
         return key
 
-    def add_matched(self, order: TutorOrder, notes: List[str]) -> str:
+    def add_matched(self, order: TutorOrder, notes: List[str], save: bool = True) -> str:
+        """把单子加进看板。
+
+        save=False 用于「批量导入」：一次导入可能命中几十条，每条都全量
+        序列化整个存档的话，7000 条数据下每次 50ms，20 条就是 1 秒白等。
+        批量场景请在循环里传 False，循环结束后自己调一次 save()。
+        """
         key = self.mark_seen(order)
         self.matched[key] = (order, list(notes))
-        self.save()
+        if save:
+            self.save()
         return key
 
     def is_favorite(self, order: TutorOrder) -> bool:
