@@ -37,6 +37,8 @@ decrypted/
 # ===== 构建产物 =====
 build/
 dist/
+dist_new/
+release/
 __pycache__/
 *.py[cod]
 *.egg-info/
