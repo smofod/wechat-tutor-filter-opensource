@@ -36,7 +36,9 @@ decrypted/
 
 # ===== 构建产物 =====
 build/
+build*/
 dist/
+dist*/
 dist_new/
 release/
 __pycache__/

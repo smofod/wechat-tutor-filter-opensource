@@ -28,11 +28,28 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-# 优先用 dist_new（避免覆盖正在运行的旧 dist），没有就用 dist
-DIST_DIR = next(
-    (p for p in (ROOT / "dist_new" / "微信家教筛选器", ROOT / "dist" / "微信家教筛选器") if p.exists()),
-    ROOT / "dist" / "微信家教筛选器",
-)
+
+
+def pick_dist_dir() -> Path:
+    """挑出最新的构建产物目录。
+
+    以前写死优先 dist_new，结果重新 PyInstaller 打到 dist/ 之后，
+    脚本仍去复制 dist_new 里的旧 exe，发布包版本对不上。
+    改成扫描所有 dist* 目录，取 exe 修改时间最新的那个。
+    """
+    candidates: list[tuple[float, Path]] = []
+    for d in ROOT.glob("dist*"):
+        exe = d / "微信家教筛选器" / "微信家教筛选器.exe"
+        if exe.is_file():
+            candidates.append((exe.stat().st_mtime, d / "微信家教筛选器"))
+    if not candidates:
+        return ROOT / "dist" / "微信家教筛选器"
+    newest = max(candidates, key=lambda x: x[0])[1]
+    print(f"使用构建目录：{newest.relative_to(ROOT)}")
+    return newest
+
+
+DIST_DIR = pick_dist_dir()
 RELEASE_ROOT = ROOT / "release"
 
 # 这些文件一律不进发布包（就算 dist 里意外存在也删掉）
