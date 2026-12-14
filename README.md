@@ -34,8 +34,8 @@
 ### 方式一：源码运行（推荐，方便改）
 
 ```bash
-git clone https://github.com/smofod/wechat-tutor-filter.git
-cd wechat-tutor-filter
+git clone https://github.com/smofod/wechat-tutor-filter-opensource.git
+cd wechat-tutor-filter-opensource
 pip install -r requirements.txt
 ```
 
