@@ -69,3 +69,6 @@ legacy-preview/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# 预览工具生成的元数据缓存
+*.miora
