@@ -33,7 +33,7 @@
 ### 方式一：源码运行（推荐，方便改）
 
 ```bash
-git clone https://github.com/<你的用户名>/wechat-tutor-filter.git
+git clone https://github.com/smofod/wechat-tutor-filter.git
 cd wechat-tutor-filter
 pip install -r requirements.txt
 ```

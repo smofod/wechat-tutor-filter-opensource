@@ -73,7 +73,7 @@ from storage import OrderStore, is_similar_norm, is_similar_order, make_dedup_ke
 from xlsx_exporter import write_styled_xlsx
 
 
-APP_VERSION = "1.7.16"  # 打包后写进标题栏和日志，方便确认对方用的是哪一版
+APP_VERSION = "1.7.17"  # 打包后写进标题栏和日志，方便确认对方用的是哪一版
 
 # ── 筛选下拉的「固定项」──────────────────────────────────────────────
 # 这几个下拉永远列出这些选项，跟当前有没有单子、有没有存档完全无关。
@@ -118,6 +118,7 @@ APP_DIR = (
 )
 CONFIG_PATH = APP_DIR / "config.json"
 ORDERS_STORE_PATH = APP_DIR / "orders_store.json"
+APP_ICON_PATH = APP_DIR / "app_icon.ico"
 
 # 读取范围（天）：家教单时效短，默认只看最近 30 天
 # 0 = 全部历史；-1 = 今天（只算今天 0 点以后，不是「最近 24 小时」）
@@ -826,6 +827,271 @@ class SchemeDropdown(ttk.Button):
             self._close_popup()
 
 
+class WatchIntervalDropdown(ttk.Button):
+    """蹲单间隔下拉菜单：支持内置预设、自定义秒数添加，以及每条自定义间隔右侧一键 × 删除。"""
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        get_palette,
+        format_label,
+        on_select,
+        on_add,
+        on_delete,
+        on_open=None,
+    ) -> None:
+        self._get_palette = get_palette
+        self._format_label = format_label
+        self._on_select = on_select
+        self._on_add = on_add
+        self._on_delete = on_delete
+        self._on_open = on_open
+        self._presets: List[Tuple[str, int]] = []
+        self._custom_secs: List[int] = []
+        self._current_sec: int = 0
+        self._popup: tk.Toplevel | None = None
+        self._root_click_bind_id: str | None = None
+        super().__init__(parent, text="智能(15/30秒) ▾", command=self._toggle_popup)
+
+    def update_state(
+        self,
+        presets: List[Tuple[str, int]],
+        custom_secs: List[int],
+        current_sec: int,
+    ) -> None:
+        self._presets = list(presets)
+        preset_vals = {v for _, v in self._presets}
+        self._custom_secs = sorted({int(s) for s in custom_secs if isinstance(s, int) and s >= 3 and s not in preset_vals})
+        self._current_sec = int(current_sec)
+        self.configure(text=f"{self._format_label(self._current_sec)} ▾")
+
+    def _toggle_popup(self) -> None:
+        if self._popup is not None:
+            self._close_popup()
+        else:
+            self._open_popup()
+
+    def _close_popup(self, _event=None) -> None:
+        if self._root_click_bind_id is not None:
+            try:
+                self.winfo_toplevel().unbind("<Button-1>", self._root_click_bind_id)
+            except Exception:
+                pass
+            self._root_click_bind_id = None
+        if self._popup is not None:
+            try:
+                self._popup.destroy()
+            except Exception:
+                pass
+            self._popup = None
+
+    def _open_popup(self) -> None:
+        self._close_popup()
+        if self._on_open is not None:
+            try:
+                self._on_open()
+            except Exception:
+                pass
+        p = self._get_palette()
+        pop = tk.Toplevel(self)
+        pop.overrideredirect(True)
+        pop.attributes("-topmost", True)
+        self._popup = pop
+
+        outer = tk.Frame(pop, bg=p["card_bg"], highlightbackground=p["accent"], highlightthickness=1.5)
+        outer.pack(fill=tk.BOTH, expand=True)
+
+        tk.Label(
+            outer,
+            text="选择蹲单间隔（自定义项可点 × 删除）：",
+            bg=p["heading_bg"],
+            fg=p["tab_sel_fg"],
+            font=("Microsoft YaHei UI", 9, "bold"),
+            anchor="w",
+            padx=10,
+            pady=5,
+        ).pack(fill=tk.X)
+
+        list_holder = tk.Frame(outer, bg=p["card_bg"], padx=4, pady=4)
+        list_holder.pack(fill=tk.BOTH, expand=True)
+
+        for lbl, sec in self._presets:
+            is_cur = sec == self._current_sec
+            row_f = tk.Frame(list_holder, bg=p["sel_bg"] if is_cur else p["card_bg"])
+            row_f.pack(fill=tk.X, pady=1)
+            prefix = "● " if is_cur else "   "
+            tk.Button(
+                row_f,
+                text=f"{prefix}{lbl}",
+                bg=p["sel_bg"] if is_cur else p["card_bg"],
+                fg=p["sel_fg"] if is_cur else p["text"],
+                activebackground=p["btn_active"],
+                activeforeground=p["text"],
+                relief="flat",
+                bd=0,
+                anchor="w",
+                font=("Microsoft YaHei UI", 9, "bold" if is_cur else "normal"),
+                padx=8,
+                pady=3,
+                cursor="hand2",
+                command=lambda s=sec: self._pick(s),
+            ).pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        if self._custom_secs:
+            tk.Frame(list_holder, bg=p["border"], height=1).pack(fill=tk.X, pady=(4, 3))
+            for sec in self._custom_secs:
+                is_cur = sec == self._current_sec
+                row_f = tk.Frame(list_holder, bg=p["sel_bg"] if is_cur else p["card_bg"])
+                row_f.pack(fill=tk.X, pady=1)
+                prefix = "● " if is_cur else "   "
+                lbl = self._format_label(sec)
+                tk.Button(
+                    row_f,
+                    text=f"{prefix}{lbl}",
+                    bg=p["sel_bg"] if is_cur else p["card_bg"],
+                    fg=p["sel_fg"] if is_cur else p["text"],
+                    activebackground=p["btn_active"],
+                    activeforeground=p["text"],
+                    relief="flat",
+                    bd=0,
+                    anchor="w",
+                    font=("Microsoft YaHei UI", 9, "bold" if is_cur else "normal"),
+                    padx=8,
+                    pady=3,
+                    cursor="hand2",
+                    command=lambda s=sec: self._pick(s),
+                ).pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+                tk.Button(
+                    row_f,
+                    text="×",
+                    bg=p["sel_bg"] if is_cur else p["card_bg"],
+                    fg=p["muted"],
+                    activebackground=p["danger_bg"],
+                    activeforeground=p["danger_fg"],
+                    relief="flat",
+                    bd=0,
+                    font=("Microsoft YaHei UI", 10, "bold"),
+                    padx=8,
+                    cursor="hand2",
+                    command=lambda s=sec: self._remove(s),
+                ).pack(side=tk.RIGHT)
+
+        # 底部自定义秒数输入栏
+        tk.Frame(outer, bg=p["border"], height=1).pack(fill=tk.X, pady=(2, 0))
+        add_bar = tk.Frame(outer, bg=p["heading_bg"], padx=8, pady=6)
+        add_bar.pack(fill=tk.X)
+        placeholder = "自定义秒数 (3-3600)"
+        add_var = tk.StringVar(value=placeholder)
+        add_entry = tk.Entry(
+            add_bar,
+            textvariable=add_var,
+            bg=p["input_bg"],
+            fg=p["muted"],
+            insertbackground=p["text"],
+            relief="solid",
+            bd=1,
+            font=("Microsoft YaHei UI", 9),
+            width=16,
+        )
+        add_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, ipady=3, padx=(0, 6))
+
+        err_var = tk.StringVar(value="")
+        err_lbl = tk.Label(
+            outer,
+            textvariable=err_var,
+            bg=p["heading_bg"],
+            fg="#EF4444",
+            font=("Microsoft YaHei UI", 8),
+            anchor="w",
+            padx=8,
+        )
+
+        def _fi(_e=None) -> None:
+            if add_var.get() == placeholder:
+                add_var.set("")
+                add_entry.configure(fg=p["text"])
+
+        def _fo(_e=None) -> None:
+            if not add_var.get().strip():
+                add_var.set(placeholder)
+                add_entry.configure(fg=p["muted"])
+
+        add_entry.bind("<FocusIn>", _fi)
+        add_entry.bind("<FocusOut>", _fo)
+
+        def _do_add(_e=None) -> None:
+            raw = add_var.get().strip()
+            if raw == placeholder or not raw.isdigit() or not (3 <= int(raw) <= 3600):
+                err_var.set("请输入 3–3600 之间的整数秒数")
+                err_lbl.pack(fill=tk.X, pady=(0, 4))
+                return
+            sec = int(raw)
+            self._close_popup()
+            self._on_add(sec)
+
+        add_entry.bind("<Return>", _do_add)
+        tk.Button(
+            add_bar,
+            text="＋ 添加",
+            bg="#059669",
+            fg="#FFFFFF",
+            activebackground="#047857",
+            activeforeground="#FFFFFF",
+            relief="flat",
+            font=("Microsoft YaHei UI", 9, "bold"),
+            padx=10,
+            pady=3,
+            cursor="hand2",
+            command=_do_add,
+        ).pack(side=tk.RIGHT)
+
+        pop.update_idletasks()
+        self.update_idletasks()
+        bx = self.winfo_rootx()
+        by = self.winfo_rooty() + self.winfo_height() + 4
+        pw = max(230, pop.winfo_reqwidth())
+        ph = pop.winfo_reqheight()
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        pop.geometry(f"+{max(8, min(bx, sw - pw - 12))}+{max(8, min(by, sh - ph - 48))}")
+        pop.lift()
+        pop.bind("<Escape>", self._close_popup)
+        self.after(120, self._bind_outside_click)
+
+    def _pick(self, sec: int) -> None:
+        self._close_popup()
+        self._on_select(sec)
+
+    def _remove(self, sec: int) -> None:
+        self._on_delete(sec)
+        self._open_popup()
+
+    def _bind_outside_click(self) -> None:
+        if self._popup is None:
+            return
+        try:
+            self._root_click_bind_id = self.winfo_toplevel().bind("<Button-1>", self._on_outside_click, add="+")
+        except Exception:
+            pass
+
+    def _on_outside_click(self, event: tk.Event) -> None:
+        if self._popup is None:
+            return
+        try:
+            x, y = event.x_root, event.y_root
+            px, py = self._popup.winfo_rootx(), self._popup.winfo_rooty()
+            pw, ph = self._popup.winfo_width(), self._popup.winfo_height()
+            if px <= x <= px + pw and py <= y <= py + ph:
+                return
+            bx, by = self.winfo_rootx(), self.winfo_rooty()
+            bw, bh = self.winfo_width(), self.winfo_height()
+            if bx <= x <= bx + bw and by <= y <= by + bh:
+                return
+            self._close_popup()
+        except Exception:
+            self._close_popup()
+
+
 class ProvinceDropdown(ttk.Button):
     """省份/直辖市下拉选择器（先选省份，再联动城市与行政区）。"""
 
@@ -1160,6 +1426,11 @@ class TutorFilterApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.root.title(f"微信家教单子智能筛选器 v{APP_VERSION}")
+        if APP_ICON_PATH.exists():
+            try:
+                self.root.iconbitmap(default=str(APP_ICON_PATH))
+            except Exception:
+                pass
         self._fit_window()
         self._local_refresh_running: bool = False
         self._local_refresh_cancelled: bool = False
@@ -1490,6 +1761,27 @@ class TutorFilterApp:
             font=("Microsoft YaHei UI", 10, "bold"),
         )
         style.map("Refresh.TButton", background=[("active", "#047857"), ("pressed", "#065F46")])
+        # 手机推送按钮：开启=醒目翠绿，未开启=醒目橙黄，和弹窗内开关卡片颜色保持一致
+        style.configure(
+            "WeComOn.TButton",
+            background="#10B981",
+            foreground="#FFFFFF",
+            bordercolor="#059669",
+            borderwidth=1,
+            padding=(12, 7),
+            font=("Microsoft YaHei UI", 10, "bold"),
+        )
+        style.map("WeComOn.TButton", background=[("active", "#059669"), ("pressed", "#047857")])
+        style.configure(
+            "WeComOff.TButton",
+            background="#D97706",
+            foreground="#FFFFFF",
+            bordercolor="#B45309",
+            borderwidth=1,
+            padding=(12, 7),
+            font=("Microsoft YaHei UI", 10, "bold"),
+        )
+        style.map("WeComOff.TButton", background=[("active", "#B45309"), ("pressed", "#92400E")])
 
         style.configure("TNotebook", background=p["page_bg"], borderwidth=0, tabmargins=(2, 4, 2, 0))
         style.configure(
@@ -1559,10 +1851,12 @@ class TutorFilterApp:
             )
             if hasattr(self, "guide_open_btn"):
                 self.guide_open_btn.configure(
-                    bg=p["badge_bg"],
-                    fg="#38BDF8" if mode == "dark" else "#E0F2FE",
-                    activebackground=p["border"],
+                    bg="#F59E0B",
+                    fg="#0F172A",
+                    activebackground="#D97706",
                     activeforeground="#FFFFFF",
+                    highlightbackground="#FDE047",
+                    highlightcolor="#FDE047",
                 )
         if hasattr(self, "left_canvas"):
             self.left_canvas.configure(bg=p["page_bg"])
@@ -1705,20 +1999,23 @@ class TutorFilterApp:
 
         self.guide_open_btn = tk.Button(
             top_header,
-            text="📖 使用说明",
-            bg="#1E293B",
-            fg="#38BDF8",
-            activebackground="#334155",
+            text="📖 使用说明（必看）",
+            bg="#F59E0B",
+            fg="#0F172A",
+            activebackground="#D97706",
             activeforeground="#FFFFFF",
+            highlightbackground="#FDE047",
+            highlightcolor="#FDE047",
+            highlightthickness=2,
             font=("Microsoft YaHei UI", 10, "bold"),
             relief="flat",
             bd=0,
-            padx=12,
-            pady=4,
+            padx=16,
+            pady=5,
             cursor="hand2",
             command=lambda: self._open_quick_guide_dialog(from_startup=False),
         )
-        self.guide_open_btn.pack(side=tk.RIGHT, padx=(6, 2), pady=10)
+        self.guide_open_btn.pack(side=tk.RIGHT, padx=(8, 4), pady=8)
 
         # ==================== 统一大界面：全宽多标签工作区 ====================
         right_notebook = ttk.Notebook(self.root)
@@ -1885,17 +2182,32 @@ class TutorFilterApp:
         init_wi = int(raw_wi) if isinstance(raw_wi, int) and raw_wi >= 0 else 0
         self._watch_interval_setting = init_wi
         self._WATCH_INTERVAL = self._get_effective_watch_interval()
-        self.watch_interval_var = tk.StringVar(value=self._format_watch_interval_label(init_wi))
-        self.watch_interval_cb = ttk.Combobox(
+        preset_vals = {v for _, v in self._watch_interval_presets}
+        saved_custom_wi = [
+            int(s)
+            for s in (getattr(self.config, "custom_watch_intervals", []) or [])
+            if isinstance(s, int) and 3 <= s <= 3600 and s not in preset_vals
+        ]
+        if init_wi >= 3 and init_wi not in preset_vals and init_wi not in saved_custom_wi:
+            saved_custom_wi.append(init_wi)
+        self.config.custom_watch_intervals = sorted(set(saved_custom_wi))
+
+        self._watch_interval_tip: tk.Toplevel | None = None
+        self.watch_interval_cb = WatchIntervalDropdown(
             watch_bar,
-            textvariable=self.watch_interval_var,
-            values=self._watch_interval_choices(init_wi),
-            state="readonly",
-            width=12,
+            get_palette=lambda: self._get_palette(self.config.theme_mode),
+            format_label=self._format_watch_interval_label,
+            on_select=self._apply_watch_interval,
+            on_add=self._on_add_custom_watch_interval,
+            on_delete=self._on_delete_custom_watch_interval,
+            on_open=self._hide_watch_interval_tooltip,
+        )
+        self.watch_interval_cb.update_state(
+            self._watch_interval_presets,
+            self.config.custom_watch_intervals,
+            init_wi,
         )
         self.watch_interval_cb.pack(side=tk.LEFT)
-        self.watch_interval_cb.bind("<<ComboboxSelected>>", self._on_watch_interval_changed)
-        self._watch_interval_tip: tk.Toplevel | None = None
         self.watch_interval_cb.bind("<Enter>", self._show_watch_interval_tooltip)
         self.watch_interval_cb.bind("<Leave>", self._hide_watch_interval_tooltip)
         self.watch_interval_cb.bind("<ButtonPress-1>", self._hide_watch_interval_tooltip)
@@ -2048,7 +2360,7 @@ class TutorFilterApp:
         self.city_dropdown.pack(side=tk.LEFT, padx=(0, 5))
 
         self.view_district_ms = MultiSelectDropdown(filter_bar, "行政区", self._apply_current_sort, get_pal)
-        self.view_district_ms.set_options(get_city_districts(init_city))
+        self.view_district_ms.set_options(["线上/网课", "其他/未标明"] + get_city_districts(init_city))
         self.view_district_ms.pack(side=tk.LEFT, padx=(0, 5))
 
         self.view_group_ms = MultiSelectDropdown(
@@ -3433,9 +3745,9 @@ class TutorFilterApp:
                 self.province_dropdown.set_province(prov)
                 self.city_dropdown.set_province_and_city(prov, scheme_city)
                 self._refresh_tree_district_column()
-            self.view_district_ms.set_options(get_city_districts(scheme_city))
+            self.view_district_ms.set_options(["线上/网课", "其他/未标明"] + get_city_districts(scheme_city))
         else:
-            self.view_district_ms.set_options(get_city_districts(self.config.selected_city or "广州"))
+            self.view_district_ms.set_options(["线上/网课", "其他/未标明"] + get_city_districts(self.config.selected_city or "广州"))
 
         self.view_group_ms.set_selected(data.get("view_groups", []))
         self.view_district_ms.set_selected(data.get("view_districts", []))
@@ -4685,7 +4997,7 @@ class TutorFilterApp:
         group_vals = sorted(group_pool)
 
         city = self.config.selected_city or "广州"
-        dist_vals = get_city_districts(city)
+        dist_vals = ["线上/网课", "其他/未标明"] + get_city_districts(city)
 
         self.view_group_ms.set_options(group_vals, group_counts)
         self.view_district_ms.set_options(dist_vals)
@@ -6165,13 +6477,12 @@ class TutorFilterApp:
             return f"自定义 {sec // 60}分钟"
         return f"自定义 {sec}秒"
 
-    def _watch_interval_choices(self, cur_sec: int) -> List[str]:
-        vals = [lbl for lbl, _ in self._watch_interval_presets]
-        cur_lbl = self._format_watch_interval_label(cur_sec)
-        if cur_lbl not in vals:
-            vals.append(cur_lbl)
-        vals.append("自定义…")
-        return vals
+    def _refresh_watch_interval_dropdown(self) -> None:
+        self.watch_interval_cb.update_state(
+            self._watch_interval_presets,
+            getattr(self.config, "custom_watch_intervals", []) or [],
+            self._watch_interval_setting,
+        )
 
     def _apply_watch_interval(self, sec: int) -> None:
         sec = 0 if int(sec) == 0 else max(3, min(3600, int(sec)))
@@ -6179,8 +6490,7 @@ class TutorFilterApp:
         eff = self._get_effective_watch_interval()
         self.config.watch_interval_sec = sec
         self.config.save(CONFIG_PATH)
-        self.watch_interval_cb.configure(values=self._watch_interval_choices(sec))
-        self.watch_interval_var.set(self._format_watch_interval_label(sec))
+        self._refresh_watch_interval_dropdown()
         if self._watch_running:
             self._watch_next_at = min(self._watch_next_at, time.time() + eff)
             self._update_watch_status()
@@ -6190,23 +6500,43 @@ class TutorFilterApp:
         else:
             self._append_log(f"蹲单轮询间隔已设为：每 {sec} 秒检查一次。")
 
-    def _on_watch_interval_changed(self, _event=None) -> None:
-        self._hide_watch_interval_tooltip()
-        chosen = (self.watch_interval_var.get() or "").strip()
-        for lbl, v in self._watch_interval_presets:
-            if chosen == lbl:
-                self._apply_watch_interval(v)
-                return
-        if chosen == "自定义…":
-            cur = int(self._get_effective_watch_interval())
-            custom = self._ask_custom_watch_interval(cur)
-            if custom is not None:
-                self._apply_watch_interval(custom)
-            else:
-                self.watch_interval_var.set(self._format_watch_interval_label(self._watch_interval_setting))
+    def _on_add_custom_watch_interval(self, sec: int) -> None:
+        sec = max(3, min(3600, int(sec)))
+        preset_vals = {v for _, v in self._watch_interval_presets}
+        if sec not in preset_vals:
+            cur_list = list(getattr(self.config, "custom_watch_intervals", []) or [])
+            if sec not in cur_list:
+                cur_list.append(sec)
+                self.config.custom_watch_intervals = sorted(set(cur_list))
+        self._apply_watch_interval(sec)
+
+    def _on_delete_custom_watch_interval(self, sec: int) -> None:
+        sec = int(sec)
+        cur_list = [
+            int(s)
+            for s in (getattr(self.config, "custom_watch_intervals", []) or [])
+            if int(s) != sec
+        ]
+        self.config.custom_watch_intervals = sorted(set(cur_list))
+        was_active = self._watch_interval_setting == sec
+        if was_active:
+            self._watch_interval_setting = 0
+            eff = self._get_effective_watch_interval()
+            self.config.watch_interval_sec = 0
+            if self._watch_running:
+                self._watch_next_at = min(self._watch_next_at, time.time() + eff)
+                self._update_watch_status()
+        self.config.save(CONFIG_PATH)
+        self._refresh_watch_interval_dropdown()
+        if was_active:
+            self._append_log(f"已删除自定义蹲单间隔 {sec}秒，已自动切回「智能(15/30秒)」。")
+        else:
+            self._append_log(f"已删除自定义蹲单间隔：{sec}秒。")
 
     def _show_watch_interval_tooltip(self, _event=None) -> None:
-        """鼠标悬停在「间隔」下拉框上时，弹出说明高峰期 15 秒与其余时段 30 秒的悬浮提示。"""
+        """鼠标悬停在「间隔」下拉按钮上时，弹出说明高峰期 15 秒与其余时段 30 秒的悬浮提示。"""
+        if getattr(self.watch_interval_cb, "_popup", None) is not None:
+            return
         self._hide_watch_interval_tooltip()
         p = self._get_palette(self.config.theme_mode)
         tip = tk.Toplevel(self.root)
@@ -6252,65 +6582,6 @@ class TutorFilterApp:
             except Exception:
                 pass
             self._watch_interval_tip = None
-
-    def _ask_custom_watch_interval(self, cur_sec: int) -> int | None:
-        """弹窗输入自定义蹲单间隔秒数（3~3600 秒）。"""
-        p = self._get_palette(self.config.theme_mode)
-        dlg = tk.Toplevel(self.root)
-        dlg.title("自定义蹲单间隔")
-        dlg.configure(bg=p["card_bg"])
-        dlg.resizable(False, False)
-        dlg.transient(self.root)
-        dlg.grab_set()
-
-        body = tk.Frame(dlg, bg=p["card_bg"], padx=18, pady=16)
-        body.pack(fill=tk.BOTH, expand=True)
-
-        tk.Label(
-            body,
-            text="每隔多少秒自动检查一次新单？",
-            bg=p["card_bg"],
-            fg=p["text"],
-            font=("Microsoft YaHei UI", 10, "bold"),
-            anchor="w",
-        ).pack(fill=tk.X)
-        tk.Label(
-            body,
-            text="可填 3–3600 秒（例如：5 = 5秒，60 = 1分钟，120 = 2分钟）。",
-            bg=p["card_bg"],
-            fg=p["muted"],
-            font=("Microsoft YaHei UI", 9),
-            anchor="w",
-        ).pack(fill=tk.X, pady=(4, 10))
-
-        val_var = tk.StringVar(value=str(cur_sec))
-        entry = ttk.Entry(body, textvariable=val_var, width=14, justify="center")
-        entry.pack(fill=tk.X, pady=(0, 14))
-        out: Dict[str, int | None] = {"sec": None}
-
-        def _ok(_e=None) -> None:
-            raw = val_var.get().strip()
-            if not raw.isdigit() or not (3 <= int(raw) <= 3600):
-                messagebox.showwarning("数值不对", "请输入 3–3600 之间的整数秒数。", parent=dlg)
-                return
-            out["sec"] = int(raw)
-            dlg.destroy()
-
-        btn_row = tk.Frame(body, bg=p["card_bg"])
-        btn_row.pack(fill=tk.X)
-        ttk.Button(btn_row, text="取消", command=dlg.destroy).pack(side=tk.RIGHT)
-        ttk.Button(btn_row, text="确定", style="Accent.TButton", command=_ok).pack(side=tk.RIGHT, padx=(0, 8))
-
-        entry.bind("<Return>", _ok)
-        dlg.bind("<Escape>", lambda _e: dlg.destroy())
-        dlg.update_idletasks()
-        px = self.root.winfo_rootx() + (self.root.winfo_width() - dlg.winfo_reqwidth()) // 2
-        py = self.root.winfo_rooty() + (self.root.winfo_height() - dlg.winfo_reqheight()) // 2
-        dlg.geometry(f"+{max(40, px)}+{max(40, py)}")
-        entry.focus_set()
-        entry.select_range(0, tk.END)
-        self.root.wait_window(dlg)
-        return out["sec"]
 
     def _toggle_watch(self) -> None:
         if self._watch_running:
@@ -6835,7 +7106,12 @@ class TutorFilterApp:
                 "dup_batch": 0, "dup_known": 0, "filtered": 0, "skipped_old": 0,
                 "time_min": None, "time_max": None, "old_max": None,
                 "elapsed_sec": 0.0,
+                "filtered_out_new": [],
             }
+            push_all_mode = bool(
+                getattr(cfg, "wecom_enabled", False)
+                and (getattr(cfg, "wecom_push_mode", "filtered") or "filtered").strip() == "all"
+            )
             # 时间窗兜底：即使快照里带着更早的历史消息（旧快照 / 改过范围），也不再拆单
             new_orders: List[Tuple[TutorOrder, List[str]]] = []
             # 规则（屏蔽词 / 性别 / 年级 / 时薪）不通过的单一律不收，蹲单也一样。
@@ -6898,6 +7174,9 @@ class TutorFilterApp:
                         ok, notes = evaluate_order(o, cfg)
                         if not ok:
                             stats["filtered"] += 1
+                            if push_all_mode:
+                                o.captured_at = datetime.fromtimestamp(ts).strftime("%m-%d %H:%M")
+                                stats["filtered_out_new"].append(o)
                             continue
                         # 用预计算特征在精细桶内高速判重（只比对同桶最近 40 条）
                         b = _bucket(o)
@@ -7092,7 +7371,11 @@ class TutorFilterApp:
                         )
                     except Exception:
                         pass
-                self._auto_push_new_orders_to_wecom([o for o, _ in new_orders], from_watch=True)
+            push_pool = [o for o, _ in new_orders]
+            if (self.config.wecom_push_mode or "filtered").strip() == "all":
+                push_pool.extend(stats.get("filtered_out_new") or [])
+            if push_pool:
+                self._auto_push_new_orders_to_wecom(push_pool, from_watch=True)
 
         if not new_orders:
             # 整份快照的消息全都早于读取起点：这不是「没有新单」，而是「范围把消息全挡了」，
@@ -7158,8 +7441,8 @@ class TutorFilterApp:
             return
         on = bool(self.config.wecom_enabled and (self.config.wecom_webhook or "").strip())
         btn.configure(
-            text="📲 手机推送✓" if on else "📲 手机推送",
-            style="SortAsc.TButton" if on else "TButton",
+            text="📲 手机推送：开" if on else "📲 手机推送：关",
+            style="WeComOn.TButton" if on else "WeComOff.TButton",
         )
 
     def _build_wecom_card_for_order(self, order: TutorOrder, is_manual: bool = False) -> str:
@@ -7268,8 +7551,9 @@ class TutorFilterApp:
 
         total_c = len(candidates)
         msg_cnt = len(messages)
+        mode_desc = "全部新单" if mode == "all" else "符合条件的新单"
         self._append_log(
-            f"📲 触发企业微信手机推送：{total_c} 条符合条件的新单（发送 {msg_cnt} 条消息）…"
+            f"📲 触发企业微信手机推送：{total_c} 条{mode_desc}（发送 {msg_cnt} 条消息）…"
         )
 
         def _done(ok_n: int, fail_n: int, last_err: str) -> None:
@@ -7311,18 +7595,76 @@ class TutorFilterApp:
         ).pack(fill=tk.X, pady=(0, 10))
 
         enabled_var = tk.BooleanVar(value=bool(self.config.wecom_enabled))
-        tk.Checkbutton(
-            body,
-            text="开启自动推送（蹲单抓到新单时自动发到手机，不推历史旧单）",
-            variable=enabled_var,
-            bg=p["card_bg"],
-            fg=p["text"],
-            selectcolor=p["input_bg"],
-            activebackground=p["card_bg"],
-            activeforeground=p["text"],
-            font=("Microsoft YaHei UI", 10, "bold"),
+        is_dark = self.config.theme_mode == "dark"
+
+        # 醒目大号「开启自动推送」状态开关卡片（开=亮绿，关=橙黄警示，整行可点，绝不漏勾）
+        toggle_card = tk.Frame(body, highlightthickness=2, padx=14, pady=10, cursor="hand2")
+        toggle_card.pack(fill=tk.X, pady=(0, 14))
+
+        toggle_left = tk.Frame(toggle_card, cursor="hand2")
+        toggle_left.pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        toggle_title = tk.Label(
+            toggle_left,
+            text="",
+            font=("Microsoft YaHei UI", 12, "bold"),
             anchor="w",
-        ).pack(fill=tk.X, pady=(0, 10))
+            cursor="hand2",
+        )
+        toggle_title.pack(fill=tk.X)
+
+        toggle_sub = tk.Label(
+            toggle_left,
+            text="蹲单抓到新单时自动发到手机，不推历史旧单（点此切换开关）",
+            font=("Microsoft YaHei UI", 9),
+            anchor="w",
+            cursor="hand2",
+        )
+        toggle_sub.pack(fill=tk.X, pady=(2, 0))
+
+        toggle_pill = tk.Button(
+            toggle_card,
+            text="",
+            relief="flat",
+            bd=0,
+            font=("Microsoft YaHei UI", 10, "bold"),
+            padx=14,
+            pady=6,
+            cursor="hand2",
+        )
+        toggle_pill.pack(side=tk.RIGHT, padx=(10, 0))
+
+        def _render_toggle_card() -> None:
+            on = bool(enabled_var.get())
+            if on:
+                bg = "#064E3B" if is_dark else "#ECFDF5"
+                bd = "#10B981"
+                fg_t = "#6EE7B7" if is_dark else "#065F46"
+                fg_s = "#A7F3D0" if is_dark else "#047857"
+                p_bg, p_fg = "#10B981", "#FFFFFF"
+                toggle_title.configure(text="✅ 自动推送：已开启")
+                toggle_pill.configure(text="已开启 · 点此关闭", bg=p_bg, fg=p_fg, activebackground="#059669", activeforeground="#FFFFFF")
+            else:
+                bg = "#451A03" if is_dark else "#FFFBEB"
+                bd = "#F59E0B"
+                fg_t = "#FDE047" if is_dark else "#B45309"
+                fg_s = "#FDBA74" if is_dark else "#92400E"
+                p_bg, p_fg = "#F59E0B", "#0F172A"
+                toggle_title.configure(text="⚠️ 自动推送：未开启（请先点此开启！）")
+                toggle_pill.configure(text="点此开启推送", bg=p_bg, fg=p_fg, activebackground="#D97706", activeforeground="#FFFFFF")
+            toggle_card.configure(bg=bg, highlightbackground=bd, highlightcolor=bd)
+            toggle_left.configure(bg=bg)
+            toggle_title.configure(bg=bg, fg=fg_t)
+            toggle_sub.configure(bg=bg, fg=fg_s)
+
+        def _flip_enabled(_e=None) -> None:
+            enabled_var.set(not bool(enabled_var.get()))
+            _render_toggle_card()
+
+        toggle_pill.configure(command=_flip_enabled)
+        for w in (toggle_card, toggle_left, toggle_title, toggle_sub):
+            w.bind("<Button-1>", _flip_enabled)
+        _render_toggle_card()
 
         # Webhook 输入行
         tk.Label(
@@ -7348,38 +7690,104 @@ class TutorFilterApp:
         show_btn = ttk.Button(wh_row, text="显示", width=5, command=_toggle_show)
         show_btn.pack(side=tk.LEFT, padx=(6, 0))
 
-        # 推送策略（3 选 1）
+        # 推送策略（3 选 1 高区分度彩色卡片，整卡可点击）
         tk.Label(
             body,
-            text="推送触发策略：",
+            text="推送触发策略（点选其一）：",
             bg=p["card_bg"],
             fg=p["text"],
-            font=("Microsoft YaHei UI", 9, "bold"),
+            font=("Microsoft YaHei UI", 10, "bold"),
             anchor="w",
-        ).pack(fill=tk.X, pady=(0, 4))
+        ).pack(fill=tk.X, pady=(0, 6))
         mode_var = tk.StringVar(value=self.config.wecom_push_mode or "filtered")
-        for val, lbl_txt in (
-            ("filtered", "仅推送「符合当前筛选条件」的新单（推荐：按省市区/科目/年级/时薪/性别/屏蔽词）"),
-            ("highlight", "仅推送「命中重点关键词」且符合筛选的新单（最清静，只推高价值好单）"),
-            ("all", "推送「全部」新蹲到的单子（不按筛选过滤）"),
-        ):
-            tk.Radiobutton(
-                body,
-                text=lbl_txt,
-                variable=mode_var,
-                value=val,
-                bg=p["card_bg"],
-                fg=p["text"],
-                selectcolor=p["input_bg"],
-                activebackground=p["card_bg"],
-                activeforeground=p["text"],
-                font=("Microsoft YaHei UI", 9),
-                anchor="w",
-            ).pack(fill=tk.X, pady=1)
+
+        strategy_specs = [
+            (
+                "filtered",
+                "🎯 仅推「符合当前筛选条件」的新单",
+                "按省市区 / 科目 / 年级 / 时薪 / 性别 / 屏蔽词自动过滤",
+                "推荐",
+                ("#1E3A8A", "#3B82F6", "#93C5FD", "#DBEAFE") if is_dark else ("#EFF6FF", "#2563EB", "#1D4ED8", "#1E40AF"),
+            ),
+            (
+                "highlight",
+                "🔥 仅推「命中重点关键词」且符合筛选的新单",
+                "最清静：只推同时命中重点关键词（如地铁/长期/急单）的高价值好单",
+                "最清静",
+                ("#4C1D95", "#A855F7", "#E9D5FF", "#F3E8FF") if is_dark else ("#F5F3FF", "#7C3AED", "#6D28D9", "#5B21B6"),
+            ),
+            (
+                "all",
+                "📢 推送「全部」新蹲到的单子",
+                "不做任何筛选过滤，蹲到即推（群活跃时消息会比较多）",
+                "消息较多",
+                ("#7C2D12", "#F97316", "#FDBA74", "#FFEDD5") if is_dark else ("#FFF7ED", "#EA580C", "#C2410C", "#9A3412"),
+            ),
+        ]
+
+        strategy_cards: List[Tuple[str, str, Tuple[str, str, str, str], tk.Frame, tk.Frame, tk.Label, tk.Label, tk.Label]] = []
+
+        def _render_strategy_cards() -> None:
+            cur_m = mode_var.get()
+            un_bg = p["heading_bg"]
+            un_bd = p["border"]
+            un_t = p["muted"] if is_dark else p["text"]
+            un_s = p["muted"]
+            for val, tag_txt, colors, card, left_f, t_lbl, s_lbl, badge_lbl in strategy_cards:
+                sel_bg, accent, fg_t, fg_s = colors
+                if val == cur_m:
+                    card.configure(bg=sel_bg, highlightbackground=accent, highlightcolor=accent, highlightthickness=2)
+                    left_f.configure(bg=sel_bg)
+                    t_lbl.configure(bg=sel_bg, fg=fg_t, font=("Microsoft YaHei UI", 10, "bold"))
+                    s_lbl.configure(bg=sel_bg, fg=fg_s)
+                    badge_lbl.configure(
+                        text=f"✓ 已选 · {tag_txt}",
+                        bg=accent,
+                        fg="#FFFFFF",
+                        font=("Microsoft YaHei UI", 9, "bold"),
+                    )
+                else:
+                    card.configure(bg=un_bg, highlightbackground=un_bd, highlightcolor=un_bd, highlightthickness=1)
+                    left_f.configure(bg=un_bg)
+                    t_lbl.configure(bg=un_bg, fg=un_t, font=("Microsoft YaHei UI", 9, "bold"))
+                    s_lbl.configure(bg=un_bg, fg=un_s)
+                    badge_lbl.configure(
+                        text=tag_txt,
+                        bg=p["card_bg"],
+                        fg=p["muted"],
+                        font=("Microsoft YaHei UI", 8),
+                    )
+
+        def _pick_strategy(val: str) -> None:
+            mode_var.set(val)
+            _render_strategy_cards()
+
+        for val, title_txt, sub_txt, tag_txt, colors in strategy_specs:
+            card = tk.Frame(body, padx=12, pady=6, cursor="hand2")
+            card.pack(fill=tk.X, pady=(0, 5))
+
+            left_f = tk.Frame(card, cursor="hand2")
+            left_f.pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+            t_lbl = tk.Label(left_f, text=title_txt, anchor="w", cursor="hand2")
+            t_lbl.pack(fill=tk.X)
+
+            s_lbl = tk.Label(left_f, text=sub_txt, font=("Microsoft YaHei UI", 8), anchor="w", cursor="hand2")
+            s_lbl.pack(fill=tk.X, pady=(1, 0))
+
+            badge_lbl = tk.Label(card, text=tag_txt, padx=8, pady=3, cursor="hand2")
+            badge_lbl.pack(side=tk.RIGHT, padx=(10, 0))
+
+            for w in (card, left_f, t_lbl, s_lbl, badge_lbl):
+                w.bind("<Button-1>", lambda _e, v=val: _pick_strategy(v))
+
+            strategy_cards.append((val, tag_txt, colors, card, left_f, t_lbl, s_lbl, badge_lbl))
+
+        _render_strategy_cards()
 
         # 合并防刷屏阈值（0 = 一单一发完整原文）
         merge_row = tk.Frame(body, bg=p["card_bg"])
-        merge_row.pack(fill=tk.X, pady=(10, 12))
+        merge_row.pack(fill=tk.X, pady=(6, 8))
         tk.Label(
             merge_row,
             text="合并阈值：",
@@ -7399,25 +7807,25 @@ class TutorFilterApp:
         ).pack(side=tk.LEFT)
 
         # 1 分钟配置指南（适配新版企业微信「消息推送 → 添加自定义消息推送」）
-        tip_frame = tk.Frame(body, bg=p["heading_bg"], padx=10, pady=8)
-        tip_frame.pack(fill=tk.X, pady=(0, 14))
+        tip_frame = tk.Frame(body, bg=p["heading_bg"], padx=10, pady=6)
+        tip_frame.pack(fill=tk.X, pady=(0, 8))
         tk.Label(
             tip_frame,
             text=(
                 "💡 1 分钟配置步骤（新版企业微信）：\n"
                 "1. 在企业微信建一个【内部群】（非外部群，拉人建群后可移出只留自己）→ 点右上角「…」→「消息推送」→「添加自定义消息推送」；\n"
                 "2. 填好名称、点右侧复制 Webhook 地址，然后【务必点蓝色“保存”】；\n"
-                "3. 粘到上方点「⚡ 发送测试消息」，确认收到后勾选最上面「开启自动推送」并点保存。\n"
+                "3. 粘到上方点「⚡发送测试消息」，确认收到后点亮最上面「开启自动推送」卡片并点保存。\n"
                 "📌 常见问题：\n"
-                "· 若提示「被管理员限制」（常见于学校/公司号）：在手机企业微信点左上角「≡」→「创建全新企业」（免费、无需认证、不影响原企业），在新企业建内部群即可；\n"
-                "· 若电脑收到但手机不响：电脑开着企业微信时手机默认静音，关掉电脑端企业微信（或在手机端取消手机静音）即可实时弹窗！"
+                "• 若提示「被管理员限制」（常见于学校/公司号）：在手机企业微信点左上角「≡」→「创建全新企业」（免费、无需认证、不影响原企业），在新企业建内部群即可；\n"
+                "• 若电脑收到但手机不响：电脑开着企业微信时手机默认静音，关掉电脑端企业微信（或在手机端取消手机静音）即可实时弹窗！"
             ),
             bg=p["heading_bg"],
             fg=p["muted"],
-            font=("Microsoft YaHei UI", 9),
+            font=("Microsoft YaHei UI", 8),
             justify=tk.LEFT,
             anchor="w",
-            wraplength=560,
+            wraplength=610,
         ).pack(fill=tk.X)
 
         status_var = tk.StringVar(value="")
@@ -7506,76 +7914,74 @@ class TutorFilterApp:
         dlg.transient(self.root)
         dlg.grab_set()
 
-        body = tk.Frame(dlg, bg=p["card_bg"], padx=22, pady=18)
+        body = tk.Frame(dlg, bg=p["card_bg"], padx=30, pady=24)
         body.pack(fill=tk.BOTH, expand=True)
 
         tk.Label(
             body,
-            text="🎓 欢迎使用「微信家教筛选器」— 30 秒快速上手",
+            text="🎓 微信家教筛选器 · 3 步快速上手",
             bg=p["card_bg"],
             fg=p["accent"],
-            font=("Microsoft YaHei UI", 13, "bold"),
+            font=("Microsoft YaHei UI", 16, "bold"),
             anchor="w",
-        ).pack(fill=tk.X, pady=(0, 12))
+        ).pack(fill=tk.X, pady=(0, 16))
 
         sections = (
             (
-                "第 1 步 · 把单子导进来（3 种方式任选）",
-                "· 自动读微信：先选「读取范围」（建议 ≤ 15 天，速度最快），点「🔄 刷新快照」或「📲 导入微信本地消息」；\n"
-                "· 挂机蹲新单：点「▶ 开始蹲单」（默认 5 秒查一次新单），点旁边「📲 手机推送」还能把新单自动发到企业微信手机端；\n"
-                "· 通用免配置：勾选「剪贴板自动筛」后在微信群 Ctrl+C 复制消息，或切到「🧪 手动测试」批量粘贴即可。",
+                "第 1 步 · 导入单子",
+                "· 读微信群：选好「读取范围」（建议 ≤ 15 天），点「🔄 刷新快照」或「📲 导入微信本地消息」。\n"
+                "· 自动蹲单：点「▶ 开始蹲单」自动盯新单；点「📲 手机推送」可把新单发到企业微信。",
             ),
             (
-                "第 2 步 · 3 秒筛出想接的好单",
-                "· 先选省市再选区：在「多选筛选」栏先选「🗺️ 省份 → 🏙️ 城市」，后面的「行政区 ▾」会自动变成你所在城市的区；\n"
-                "· 关键词与屏蔽词：填「🔥 重点关键词」（如 地铁、长期）自动渐变高亮，点「⚖️ 权重」可调占比；填「🚫 屏蔽词」过滤 985/专职/住家等；\n"
-                "· 排序与秒搜：点「🧠 智能 / 💰 时薪 / 🕒 时间」可叠加排序；第一行右侧「🔍 搜单」可随时按小区或单号秒搜。",
+                "第 2 步 · 筛选好单",
+                "· 选地区：先选「省份 → 城市」，再点「行政区」勾选想去的区域。\n"
+                "· 设关键词：「重点关键词」自动高亮，「屏蔽词」自动过滤不要的单子。\n"
+                "· 排序搜单：点「智能 / 时薪 / 时间」排序，右侧「搜单」可按小区或单号秒搜。",
             ),
             (
-                "第 3 步 · 4 个超省心的小技巧",
-                "· 一键保存方案：选好所有筛选和排序后点「💾 保存到当前方案」，下次打开自动恢复，还能建多个方案来回切；\n"
-                "· 右键快捷操作：在任意单子上点鼠标右键，直接「复制原文 / 标记已投递 / 收藏 / 推到手机 / 删除」；\n"
-                "· 隐藏已投递 & 清理旧单：勾「隐藏已投递」防重复联系；点「🧹 清理过期单」一键清掉旧单（自动保留收藏夹）；\n"
-                "· 防卡顿 & 大视野：刷新/读取时按「Esc」可随时退出；点右上角「🔼 收起筛选栏」能多看一大片单子！",
+                "第 3 步 · 实用小功能",
+                "· 存方案：条件选好后点「保存」，下次打开自动套用，还能建多个方案切换。\n"
+                "· 右键单子：可快速复制原文、标记已投递、收藏、推到手机或删除。\n"
+                "· 防卡顿：刷新或读取时按「Esc」可随时退出；点「收起筛选栏」视野更大。",
             ),
         )
 
         for title_txt, desc_txt in sections:
-            card = tk.Frame(body, bg=p["heading_bg"], padx=12, pady=9)
-            card.pack(fill=tk.X, pady=(0, 10))
+            card = tk.Frame(body, bg=p["heading_bg"], padx=18, pady=13)
+            card.pack(fill=tk.X, pady=(0, 12))
             tk.Label(
                 card,
                 text=title_txt,
                 bg=p["heading_bg"],
                 fg=p["text"],
-                font=("Microsoft YaHei UI", 10, "bold"),
+                font=("Microsoft YaHei UI", 13, "bold"),
                 anchor="w",
-            ).pack(fill=tk.X, pady=(0, 4))
+            ).pack(fill=tk.X, pady=(0, 6))
             tk.Label(
                 card,
                 text=desc_txt,
                 bg=p["heading_bg"],
                 fg=p["muted"],
-                font=("Microsoft YaHei UI", 9),
+                font=("Microsoft YaHei UI", 11),
                 justify=tk.LEFT,
                 anchor="w",
-                wraplength=600,
+                wraplength=860,
             ).pack(fill=tk.X)
 
         bottom = tk.Frame(body, bg=p["card_bg"])
-        bottom.pack(fill=tk.X, pady=(4, 0))
+        bottom.pack(fill=tk.X, pady=(6, 0))
 
-        dont_show_var = tk.BooleanVar(value=bool(self.config.guide_dismissed or from_startup))
+        dont_show_var = tk.BooleanVar(value=bool(self.config.guide_dismissed))
         tk.Checkbutton(
             bottom,
-            text="下次打开不再自动弹出（随时可点右上角「📖 使用说明」重看）",
+            text="下次打开不再自动弹出（随时可点右上角「📖 使用说明（必看）」重看）",
             variable=dont_show_var,
             bg=p["card_bg"],
             fg=p["muted"],
             selectcolor=p["input_bg"],
             activebackground=p["card_bg"],
             activeforeground=p["text"],
-            font=("Microsoft YaHei UI", 9),
+            font=("Microsoft YaHei UI", 10),
         ).pack(side=tk.LEFT)
 
         def _close_guide(_e=None) -> None:
@@ -8011,6 +8417,11 @@ def _install_crash_logger(root: tk.Tk) -> None:
 
 
 def main() -> None:
+    # 让 Windows 任务栏显示专属程序图标，而不是默认 pythonw.exe 的 Python 图标
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("WechatTutorFilter.DesktopApp.1")
+    except Exception:
+        pass
     root = tk.Tk()
     if not _acquire_single_instance() and "--allow-multi" not in sys.argv:
         root.withdraw()

@@ -52,6 +52,7 @@ test_group_cleanup.py
 test_e2e.py
 _estimate_push.py
 uia_dump.txt
+_privacy_scan.py
 
 # ===== 已废弃模块（当前版本不再引用，保留在本机仅作参考）=====
 ai_vision.py

@@ -110,6 +110,7 @@ class FilterConfig:
     must_keywords: List[str] = field(default_factory=list)
     poll_interval_sec: float = 3.0
     watch_interval_sec: int = 0  # 蹲单轮询间隔：0=智能(高峰10-12/14-17点15秒，其余30秒)；>0=固定秒数
+    custom_watch_intervals: List[int] = field(default_factory=list)  # 用户自定义过的蹲单间隔秒数（可删除）
     auto_scan_history: bool = False
     history_pages: int = 10  # 每次扫描历史单子的目标条数（每群 N 条）
     history_scan_mode: str = "count"  # "count" | "today" | "3days" | "7days"
@@ -470,6 +471,13 @@ def _detect_district_and_area_impl(
     clean_addr = _DISTANCE_NOTE_RE.sub("", re.sub(r"^[\s:：#【\[\-·,，]+", "", addr))
     clean_raw = _DISTANCE_NOTE_RE.sub("", raw)
 
+    # 线上/网课优先判定：若地址本身明确写着线上/网课/腾讯会议（且非“线下”且地址无显式行政区）
+    _online_kws = ("线上", "网课", "腾讯会议", "在线辅导", "在线授课", "在线教学", "网络授课", "远程辅导", "视频上课", "视频辅导")
+    if clean_addr and any(k in clean_addr for k in _online_kws) and "线下" not in clean_addr:
+        if not _match_explicit_district_by_suffix(clean_addr, city_name):
+            detail = re.sub(r"^[\s:：#]+", "", addr).strip() or "线上"
+            return 55, "线上/网课", "线上", detail
+
     district_label = ""
     district_stem = ""
     matched_sub_area = ""
@@ -534,6 +542,10 @@ def _detect_district_and_area_impl(
 
     if district_label:
         rank = city_districts.index(district_label) if district_label in city_districts else 60
+    elif clean_raw and any(k in clean_raw for k in _online_kws) and "线下" not in clean_raw[:40]:
+        rank = 55
+        district_label = "线上/网课"
+        matched_sub_area = "线上"
     else:
         rank = 99
         district_label = "其他/未标明"
