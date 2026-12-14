@@ -4,6 +4,15 @@
 
 > 家教群一天几百条消息，真正适合你的可能只有三五条。这个工具替你盯着：不符合的挡掉、重复的合并、合适的排到最前面，还能推到手机上。
 
+## ⬇️ 下载即用（电脑不用装 Python）
+
+**[点这里下载最新版](https://github.com/smofod/wechat-tutor-filter-opensource/releases/latest)** → 下载 `微信家教筛选器-v1.7.17-测试版.zip` → 解压到桌面 → 双击 `微信家教筛选器.exe`
+
+安装包自带 Python 运行时（`python314.dll`、tkinter、sqlite3 全在包里），电脑上不用装任何东西，解压即用。
+
+> ⚠️ 解压到桌面或 D 盘，**不要放 `C:\Program Files`** —— 那里没有写入权限，程序会直接提示并退出。
+> 第一次打开会弹三步上手说明，跟着点就行。
+
 ![界面截图](docs/screenshot.png)
 
 <sub>截图里「来源群」和「详细地址」两列已做空白处理</sub>
@@ -27,11 +36,9 @@
 |---|---|
 | 系统 | Windows 10 / 11（只支持 Windows） |
 | 微信 | PC 版微信 4.x（`xwechat_files` 那一代） |
-| Python | 3.10 以上（用打包好的 exe 则不需要） |
+| Python | **不需要**（下载上面的 exe 直接跑）；只有从源码运行才需要 3.10 以上 |
 
-## 快速开始
-
-### 方式一：源码运行（推荐，方便改）
+## 从源码运行（想改代码的看这里）
 
 ```bash
 git clone https://github.com/smofod/wechat-tutor-filter-opensource.git
@@ -41,7 +48,7 @@ pip install -r requirements.txt
 
 双击 `启动家教筛选器.bat`，或命令行 `python app.py`。
 
-### 方式二：打包成 exe
+### 自己打包成 exe
 
 ```bash
 pip install pyinstaller
