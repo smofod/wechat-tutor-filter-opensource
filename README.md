@@ -6,7 +6,7 @@
 
 ## ⬇️ 下载即用（电脑不用装 Python）
 
-**[点这里下载最新版](https://github.com/smofod/wechat-tutor-filter-opensource/releases/latest)** → 下载 `微信家教筛选器-v1.7.17-测试版.zip` → 解压到桌面 → 双击 `微信家教筛选器.exe`
+**[点这里下载最新版](https://github.com/smofod/wechat-tutor-filter-opensource/releases/latest)** → 下载 `wechat-tutor-filter-v1.7.17-win64.zip` → 解压到桌面 → 双击 `微信家教筛选器.exe`
 
 安装包自带 Python 运行时（`python314.dll`、tkinter、sqlite3 全在包里），电脑上不用装任何东西，解压即用。
 
